@@ -41,6 +41,10 @@ struct AIAgentService {
     }()
 
     func generateRoadmap(goal: String, days: Int, config: AIProviderConfig) async throws -> GoalRoadmap {
+        if config.providerType == .gemini {
+            return try await AIService.shared.generateRoadmap(goal: goal, days: days)
+        }
+
         let systemPrompt = """
         You are an expert curriculum and productivity planner.
         Break the user's goal into a practical, actionable day-by-day roadmap for the exact number of days requested.
@@ -65,6 +69,8 @@ struct AIAgentService {
 
         let rawText: String
         switch config.providerType {
+        case .gemini:
+            return try await AIService.shared.generateRoadmap(goal: goal, days: days)
         case .ollama:
             rawText = try await callOllama(
                 baseURL: config.ollamaBaseURL,
@@ -87,6 +93,8 @@ struct AIAgentService {
 
     func testConnection(config: AIProviderConfig) async throws -> String {
         switch config.providerType {
+        case .gemini:
+            return try await AIService.shared.testConnection()
         case .ollama:
             let base = config.ollamaBaseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
             guard let url = URL(string: "\(base)/api/tags") else { throw AIAgentError.invalidURL }
@@ -150,7 +158,13 @@ struct AIAgentService {
             let tasks = phase.1.map { PlanTask(title: $0) }
             return PlanDay(day: dayNum, theme: phase.0, tasks: tasks)
         }
-        return GoalRoadmap(goal: goal, totalDays: clampedDays, days: planDays, startDate: Date())
+        return GoalRoadmap(
+            goal: goal,
+            totalDays: clampedDays,
+            days: planDays,
+            startDate: Date(),
+            sourceLabel: "Offline Default"
+        )
     }
 
     private func callOllama(

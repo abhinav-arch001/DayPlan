@@ -28,7 +28,16 @@ struct SettingsSheet: View {
             }
             .pickerStyle(.segmented)
 
-            if store.providerType == .ollama {
+            if store.providerType == .gemini {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Using Google Gemini 3.5 Flash Lite via GEMINI_API_KEY from .env / environment.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                    Text(AIService.shared.loadGeminiAPIKey() != nil ? "API key loaded from .env." : "GEMINI_API_KEY not found in .env.")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(AIService.shared.loadGeminiAPIKey() != nil ? .green : .red)
+                }
+            } else if store.providerType == .ollama {
                 VStack(alignment: .leading, spacing: 10) {
                     labeledField("Ollama Base URL", text: $store.ollamaBaseURL, placeholder: "http://localhost:11434")
                     labeledField("Model Name", text: $store.ollamaModel, placeholder: "llama3.2 or qwen2.5")

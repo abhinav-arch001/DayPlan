@@ -33,19 +33,22 @@ struct GoalRoadmap: Codable, Equatable {
     var totalDays: Int
     var days: [PlanDay]
     var startDate: Date
+    var sourceLabel: String?
 
     enum CodingKeys: String, CodingKey {
         case goal
         case totalDays = "total_days"
         case days
         case startDate = "start_date"
+        case sourceLabel = "source_label"
     }
 
-    init(goal: String, totalDays: Int, days: [PlanDay], startDate: Date = Date()) {
+    init(goal: String, totalDays: Int, days: [PlanDay], startDate: Date = Date(), sourceLabel: String? = nil) {
         self.goal = goal
         self.totalDays = totalDays
         self.days = days
         self.startDate = startDate
+        self.sourceLabel = sourceLabel
     }
 
     init(from decoder: Decoder) throws {
@@ -55,10 +58,12 @@ struct GoalRoadmap: Codable, Equatable {
         self.totalDays = (try? container.decode(Int.self, forKey: .totalDays)) ?? decodedDays.count
         self.days = decodedDays.sorted { $0.day < $1.day }
         self.startDate = (try? container.decode(Date.self, forKey: .startDate)) ?? Date()
+        self.sourceLabel = try? container.decode(String.self, forKey: .sourceLabel)
     }
 }
 
 enum AIProviderType: String, Codable, CaseIterable, Identifiable {
+    case gemini
     case ollama
     case openAICompatible
 
@@ -66,6 +71,7 @@ enum AIProviderType: String, Codable, CaseIterable, Identifiable {
 
     var displayName: String {
         switch self {
+        case .gemini: return "Google Gemini (3.5 Flash Lite)"
         case .ollama: return "Ollama (Local & Free)"
         case .openAICompatible: return "OpenAI-Compatible API"
         }
@@ -257,7 +263,7 @@ final class PlanStore: ObservableObject {
         let savedOpacity = ud.double(forKey: Keys.boardOpacity)
         self.boardOpacity = savedOpacity > 0 ? savedOpacity : 0.72
 
-        self.providerType = ud.string(forKey: Keys.providerType).flatMap(AIProviderType.init(rawValue:)) ?? .ollama
+        self.providerType = ud.string(forKey: Keys.providerType).flatMap(AIProviderType.init(rawValue:)) ?? .gemini
         self.ollamaBaseURL = ud.string(forKey: Keys.ollamaBaseURL) ?? "http://localhost:11434"
         self.ollamaModel = ud.string(forKey: Keys.ollamaModel) ?? "llama3.2"
         self.openAIBaseURL = ud.string(forKey: Keys.openAIBaseURL) ?? "https://api.openai.com/v1"

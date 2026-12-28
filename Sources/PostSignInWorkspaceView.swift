@@ -11,7 +11,8 @@ struct PostSignInWorkspaceView: View {
     var onOpenAISettings: () -> Void
 
     @State private var step: WorkspaceStep = .askAI
-    @State private var goalPrompt: String = ""
+    @State private var messages: [ChatMessage] = []
+    @State private var composerText: String = ""
     @State private var daysCount: Int = 30
     @State private var isGenerating: Bool = false
     @State private var errorMessage: String?
@@ -93,149 +94,352 @@ struct PostSignInWorkspaceView: View {
         .buttonStyle(.plain)
     }
 
-    // MARK: - Step 1: AI Ask Bar
+    // MARK: - Step 1: Multi-Turn AI Chat
     private var askAIStepView: some View {
-        VStack(spacing: 20) {
-            Spacer(minLength: 10)
-
-            VStack(spacing: 8) {
-                Text("WHAT DO YOU WANT TO ACHIEVE?")
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .tracking(2.0)
-                    .foregroundStyle(champagne)
-
-                Text("Ask AI for Your Task Plan")
-                    .font(.system(size: 28, weight: .semibold, design: .rounded))
-                    .foregroundStyle(ivory)
-
-                Text("Describe your goal and timeframe. Next, customize your tasks and desktop board theme.")
-                    .font(.system(size: 13))
-                    .foregroundStyle(.white.opacity(0.6))
-            }
-
-            // AI Ask Bar Card
-            VStack(spacing: 14) {
-                HStack(spacing: 12) {
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(champagne)
-
-                    TextField("e.g. Cover Python in 30 days...", text: $goalPrompt)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 15))
-                        .foregroundStyle(ivory)
-                        .onSubmit { generateAndGoNext() }
-
-                    Button {
-                        generateAndGoNext()
-                    } label: {
-                        HStack(spacing: 6) {
-                            if isGenerating {
-                                ProgressView()
-                                    .controlSize(.small)
-                                    .tint(.black)
-                                Text("Planning...")
-                            } else {
-                                Text("Next")
-                                Image(systemName: "arrow.right")
-                                    .font(.system(size: 11.5, weight: .bold))
-                            }
-                        }
-                        .font(.system(size: 13, weight: .semibold))
-                        .padding(.horizontal, 18)
-                        .padding(.vertical, 9)
-                        .background(champagne)
-                        .foregroundStyle(Color.black.opacity(0.9))
-                        .clipShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(isGenerating || goalPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
-                .background(Color.white.opacity(0.05))
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .strokeBorder(champagne.opacity(0.28), lineWidth: 1)
-                )
-
-                HStack(spacing: 12) {
-                    Stepper(value: $daysCount, in: 1...90) {
-                        Text("Timeframe: \(daysCount) days")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.75))
-                    }
-
-                    Spacer()
-
-                    ForEach([7, 14, 30], id: \.self) { preset in
-                        Button("\(preset)d") {
-                            daysCount = preset
-                        }
-                        .font(.system(size: 11, weight: .semibold))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(daysCount == preset ? champagne.opacity(0.22) : Color.white.opacity(0.06))
-                        .foregroundStyle(daysCount == preset ? champagne : .white.opacity(0.7))
-                        .clipShape(Capsule())
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
-            .frame(maxWidth: 640)
-
-            // Quick Sample Prompts
-            HStack(spacing: 8) {
-                ForEach(sampleGoals, id: \.self) { sample in
-                    Button(sample) {
-                        goalPrompt = sample
-                    }
-                    .font(.system(size: 11))
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(Color.white.opacity(0.04))
-                    .foregroundStyle(.white.opacity(0.65))
-                    .clipShape(Capsule())
-                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.08), lineWidth: 1))
-                    .buttonStyle(.plain)
-                }
+        VStack(spacing: 0) {
+            if messages.isEmpty {
+                emptyChatWelcomeView
+            } else {
+                chatThreadView
             }
 
             if let errorMessage {
-                VStack(spacing: 8) {
+                HStack(spacing: 10) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.red.opacity(0.9))
+                        .font(.system(size: 12))
+
                     Text(errorMessage)
                         .font(.system(size: 11.5))
                         .foregroundStyle(.red.opacity(0.9))
-                        .multilineTextAlignment(.center)
+                        .lineLimit(2)
 
-                    Button("Use Default AI Tasks & Continue to Board →") {
-                        let clean = goalPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
-                        let sample = agent.generateOfflineSamplePlan(
-                            goal: clean.isEmpty ? "Cover Python in \(daysCount) days" : clean,
-                            days: daysCount
-                        )
+                    Spacer()
+
+                    Button("Use Offline Sample") {
+                        let lastGoal = messages.last(where: { $0.role == .user })?.text ?? "Cover Python in \(daysCount) days"
+                        let sample = agent.generateOfflineSamplePlan(goal: lastGoal, days: daysCount)
                         store.setRoadmap(sample)
+                        messages.append(
+                            ChatMessage(
+                                role: .assistant,
+                                text: "I created an offline sample roadmap for you. Click below to customize and pin it.",
+                                roadmap: sample
+                            )
+                        )
                         self.errorMessage = nil
-                        step = .modifyBoard
                     }
-                    .font(.system(size: 12, weight: .semibold))
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 7)
+                    .font(.system(size: 11, weight: .semibold))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
                     .background(champagne.opacity(0.2))
                     .foregroundStyle(champagne)
                     .clipShape(Capsule())
                     .buttonStyle(.plain)
                 }
-                .padding(12)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 9)
                 .background(Color.red.opacity(0.08))
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .frame(maxWidth: 560)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .padding(.horizontal, 36)
+                .padding(.bottom, 8)
+            }
+
+            pinnedComposerBar
+                .padding(.horizontal, 36)
+                .padding(.bottom, 20)
+                .padding(.top, 6)
+        }
+    }
+
+    private var emptyChatWelcomeView: some View {
+        VStack(spacing: 18) {
+            Spacer()
+
+            VStack(spacing: 8) {
+                Text("AI GOAL PLANNER")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .tracking(2.0)
+                    .foregroundStyle(champagne)
+
+                Text("What do you want to achieve?")
+                    .font(.system(size: 28, weight: .semibold, design: .rounded))
+                    .foregroundStyle(ivory)
+
+                Text("Chat naturally about your goal, or pick a starter prompt below to generate a day-by-day checklist.")
+                    .font(.system(size: 13))
+                    .foregroundStyle(.white.opacity(0.6))
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 480)
+            }
+
+            HStack(spacing: 8) {
+                ForEach(sampleGoals, id: \.self) { sample in
+                    Button(sample) {
+                        sendMessage(sample)
+                    }
+                    .font(.system(size: 11.5, weight: .medium))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(Color.white.opacity(0.05))
+                    .foregroundStyle(.white.opacity(0.8))
+                    .clipShape(Capsule())
+                    .overlay(Capsule().strokeBorder(champagne.opacity(0.24), lineWidth: 1))
+                    .buttonStyle(.plain)
+                }
             }
 
             Spacer()
         }
         .padding(.horizontal, 36)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var chatThreadView: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(spacing: 14) {
+                    ForEach(messages) { msg in
+                        chatBubbleRow(for: msg)
+                            .id(msg.id)
+                    }
+
+                    if isGenerating {
+                        thinkingBubble
+                            .id("thinking-indicator")
+                    }
+                }
+                .padding(.horizontal, 36)
+                .padding(.vertical, 12)
+            }
+            .onChange(of: messages.count) { _, _ in
+                scrollToBottom(proxy: proxy)
+            }
+            .onChange(of: isGenerating) { _, _ in
+                scrollToBottom(proxy: proxy)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func scrollToBottom(proxy: ScrollViewProxy) {
+        withAnimation(.easeOut(duration: 0.2)) {
+            if isGenerating {
+                proxy.scrollTo("thinking-indicator", anchor: .bottom)
+            } else if let lastId = messages.last?.id {
+                proxy.scrollTo(lastId, anchor: .bottom)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func chatBubbleRow(for msg: ChatMessage) -> some View {
+        if msg.role == .user {
+            HStack {
+                Spacer(minLength: 90)
+                Text(msg.text)
+                    .font(.system(size: 13))
+                    .foregroundStyle(ivory)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(champagne.opacity(0.16))
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(champagne.opacity(0.32), lineWidth: 1)
+                    )
+            }
+        } else {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(champagne)
+                    .frame(width: 26, height: 26)
+                    .background(champagne.opacity(0.12))
+                    .clipShape(Circle())
+
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(msg.text)
+                        .font(.system(size: 13))
+                        .foregroundStyle(.white.opacity(0.92))
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    if let roadmap = msg.roadmap {
+                        inlinePlanPreviewCard(roadmap: roadmap)
+                    }
+                }
+
+                Spacer(minLength: 60)
+            }
+        }
+    }
+
+    private var thinkingBubble: some View {
+        HStack(alignment: .center, spacing: 10) {
+            Image(systemName: "sparkles")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(champagne)
+                .frame(width: 26, height: 26)
+                .background(champagne.opacity(0.12))
+                .clipShape(Circle())
+
+            HStack(spacing: 8) {
+                ProgressView()
+                    .controlSize(.small)
+                    .tint(champagne)
+                Text("Thinking...")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(.white.opacity(0.65))
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(Color.white.opacity(0.04))
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+            Spacer()
+        }
+    }
+
+    private func inlinePlanPreviewCard(roadmap: GoalRoadmap) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Text(roadmap.goal)
+                    .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                    .foregroundStyle(ivory)
+                    .lineLimit(1)
+
+                Spacer()
+
+                Text("\(max(roadmap.totalDays, roadmap.days.count)) days")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(champagne.opacity(0.2))
+                    .foregroundStyle(champagne)
+                    .clipShape(Capsule())
+            }
+
+            if let day1 = roadmap.days.first {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Day 1 • \(day1.theme)")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(champagne.opacity(0.95))
+
+                    ForEach(day1.tasks.prefix(3)) { task in
+                        HStack(spacing: 6) {
+                            Image(systemName: "circle")
+                                .font(.system(size: 9))
+                                .foregroundStyle(.white.opacity(0.45))
+                            Text(task.title)
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.white.opacity(0.75))
+                                .lineLimit(1)
+                        }
+                    }
+                }
+            }
+
+            HStack {
+                Text(roadmap.sourceLabel ?? "Offline Default")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.white.opacity(0.5))
+
+                Spacer()
+
+                Button {
+                    store.setRoadmap(roadmap)
+                    step = .modifyBoard
+                } label: {
+                    HStack(spacing: 6) {
+                        Text("Customize & Pin to Desktop")
+                        Image(systemName: "arrow.right")
+                            .font(.system(size: 11, weight: .bold))
+                    }
+                    .font(.system(size: 12, weight: .semibold))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 7)
+                    .background(champagne)
+                    .foregroundStyle(Color.black.opacity(0.9))
+                    .clipShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(14)
+        .background(Color.white.opacity(0.045))
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(champagne.opacity(0.28), lineWidth: 1)
+        )
+    }
+
+    private var pinnedComposerBar: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 10) {
+                Text("Timeframe:")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.white.opacity(0.55))
+
+                ForEach([7, 14, 30], id: \.self) { preset in
+                    Button("\(preset)d") {
+                        daysCount = preset
+                    }
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(daysCount == preset ? champagne.opacity(0.22) : Color.white.opacity(0.06))
+                    .foregroundStyle(daysCount == preset ? champagne : .white.opacity(0.65))
+                    .clipShape(Capsule())
+                    .buttonStyle(.plain)
+                }
+
+                Stepper(value: $daysCount, in: 1...90) {
+                    Text("\(daysCount) days")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.75))
+                }
+                .controlSize(.small)
+
+                Spacer()
+            }
+
+            HStack(alignment: .bottom, spacing: 10) {
+                TextField("Ask DayPlan AI (e.g., Cover Python in 30 days)...", text: $composerText, axis: .vertical)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13.5))
+                    .foregroundStyle(ivory)
+                    .lineLimit(1...5)
+                    .onSubmit {
+                        sendMessage(composerText)
+                    }
+
+                Button {
+                    sendMessage(composerText)
+                } label: {
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 13, weight: .bold))
+                        .frame(width: 30, height: 30)
+                        .background(
+                            composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isGenerating
+                            ? champagne.opacity(0.35)
+                            : champagne
+                        )
+                        .foregroundStyle(Color.black.opacity(0.9))
+                        .clipShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .disabled(isGenerating || composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(Color.white.opacity(0.05))
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(champagne.opacity(0.24), lineWidth: 1)
+        )
     }
 
     // MARK: - Step 2: List Modification Board
@@ -245,11 +449,29 @@ struct PostSignInWorkspaceView: View {
             VStack(alignment: .leading, spacing: 12) {
                 if let roadmap = store.roadmap, let day = store.activeDay {
                     HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(roadmap.goal)
-                                .font(.system(size: 13.5, weight: .semibold, design: .rounded))
-                                .foregroundStyle(ivory)
-                                .lineLimit(1)
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 8) {
+                                Text(roadmap.goal)
+                                    .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                                    .foregroundStyle(ivory)
+                                    .lineLimit(1)
+
+                                Text(roadmap.sourceLabel ?? "Offline Default")
+                                    .font(.system(size: 10, weight: .medium))
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 2)
+                                    .background(
+                                        (roadmap.sourceLabel?.contains("Gemini") == true)
+                                        ? champagne.opacity(0.18)
+                                        : Color.white.opacity(0.08)
+                                    )
+                                    .foregroundStyle(
+                                        (roadmap.sourceLabel?.contains("Gemini") == true)
+                                        ? champagne
+                                        : .white.opacity(0.65)
+                                    )
+                                    .clipShape(Capsule())
+                            }
                             Text("Day \(day.day) of \(max(roadmap.totalDays, roadmap.days.count)) • \(day.theme)")
                                 .font(.system(size: 11.5))
                                 .foregroundStyle(champagne)
@@ -436,21 +658,46 @@ struct PostSignInWorkspaceView: View {
         .padding(.bottom, 24)
     }
 
-    private func generateAndGoNext() {
-        let clean = goalPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty else { return }
+    private func sendMessage(_ rawText: String) {
+        let clean = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty, !isGenerating else { return }
 
         errorMessage = nil
+        composerText = ""
+        let userMsg = ChatMessage(role: .user, text: clean)
+        messages.append(userMsg)
         isGenerating = true
+
+        let historySnapshot = messages
         let config = store.aiConfig
+        let requestedDays = daysCount
 
         Task {
             do {
-                let roadmap = try await agent.generateRoadmap(goal: clean, days: daysCount, config: config)
-                await MainActor.run {
-                    store.setRoadmap(roadmap)
-                    isGenerating = false
-                    step = .modifyBoard
+                if config.providerType == .gemini {
+                    let response = try await AIService.shared.askOrGenerate(
+                        messages: historySnapshot,
+                        requestedDays: requestedDays
+                    )
+                    await MainActor.run {
+                        isGenerating = false
+                        switch response {
+                        case .chat(let message):
+                            messages.append(ChatMessage(role: .assistant, text: message))
+                        case .plan(let roadmap, _):
+                            store.setRoadmap(roadmap)
+                            let summary = "Here is your \(max(roadmap.totalDays, roadmap.days.count))-day roadmap for \"\(roadmap.goal)\". Review it below or click Customize & Pin to Desktop."
+                            messages.append(ChatMessage(role: .assistant, text: summary, roadmap: roadmap))
+                        }
+                    }
+                } else {
+                    let roadmap = try await agent.generateRoadmap(goal: clean, days: requestedDays, config: config)
+                    await MainActor.run {
+                        isGenerating = false
+                        store.setRoadmap(roadmap)
+                        let summary = "Here is your \(max(roadmap.totalDays, roadmap.days.count))-day roadmap for \"\(roadmap.goal)\"."
+                        messages.append(ChatMessage(role: .assistant, text: summary, roadmap: roadmap))
+                    }
                 }
             } catch {
                 await MainActor.run {
@@ -463,9 +710,9 @@ struct PostSignInWorkspaceView: View {
 
     private func ensureRoadmapExists() {
         if store.roadmap == nil {
-            let clean = goalPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+            let lastUser = messages.last(where: { $0.role == .user })?.text ?? ""
             let sample = agent.generateOfflineSamplePlan(
-                goal: clean.isEmpty ? "My Daily Focus Plan" : clean,
+                goal: lastUser.isEmpty ? "My Daily Focus Plan" : lastUser,
                 days: daysCount
             )
             store.setRoadmap(sample)
