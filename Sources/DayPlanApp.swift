@@ -63,6 +63,10 @@ struct DayPlanApp: App {
             }
             .keyboardShortcut(",")
 
+            Button("Open Landing Page...") {
+                appDelegate.openLandingPage()
+            }
+
             Divider()
 
             Button("Quit DayPlan") {
@@ -77,14 +81,16 @@ struct DayPlanApp: App {
 final class PlanStoreHolder {
     static let shared = PlanStoreHolder()
     let store = PlanStore()
+    let authStore = AuthStore()
     private init() {}
 }
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var panel: DesktopWidgetPanel!
-    private var onboardingWindow: NSWindow?
+    private var landingWindow: NSWindow?
     private let store = PlanStoreHolder.shared.store
+    private let authStore = PlanStoreHolder.shared.authStore
     private let uiState = WidgetUIState()
 
     private let frameKey = "DayPlan.windowFrame"
@@ -98,8 +104,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self.panel.applyConfig(mode: self.store.widgetMode, isLocked: self.store.isPositionLocked)
         }
 
+        store.onRoadmapChanged = { [weak self] roadmap in
+            guard let self, self.authStore.isAuthenticated else { return }
+            Task {
+                try? await self.authStore.syncRoadmapToCloud(roadmap)
+            }
+        }
+
         if !store.hasCompletedOnboarding {
-            showOnboardingModal()
+            showLandingWindow()
         }
     }
 
@@ -118,36 +131,52 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         panel.makeKeyAndOrderFront(nil)
     }
 
-    private func showOnboardingModal() {
-        let view = OnboardingView(
+    func openLandingPage() {
+        showLandingWindow()
+    }
+
+    private func showLandingWindow() {
+        if let existing = landingWindow {
+            existing.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            return
+        }
+
+        let view = LandingView(
+            store: store,
+            authStore: authStore,
             onEnableAndPin: { [weak self] enableLaunchAtLogin in
                 guard let self else { return }
                 if enableLaunchAtLogin {
                     try? SMAppService.mainApp.register()
                 }
                 self.store.hasCompletedOnboarding = true
-                self.store.widgetMode = .desktopPinned
-                self.panel.applyConfig(mode: .desktopPinned, isLocked: self.store.isPositionLocked)
+                self.panel.applyConfig(mode: self.store.widgetMode, isLocked: self.store.isPositionLocked)
                 self.panel.makeKeyAndOrderFront(nil)
-                self.onboardingWindow?.close()
-                self.onboardingWindow = nil
+            },
+            onOpenAISettings: { [weak self] in
+                self?.openSettings()
             }
         )
 
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 440, height: 340),
-            styleMask: [.titled, .closable],
+            contentRect: NSRect(x: 0, y: 0, width: 880, height: 560),
+            styleMask: [.titled, .closable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
-        window.title = "Welcome to DayPlan"
+        window.title = "DayPlan"
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.isMovableByWindowBackground = true
+        window.backgroundColor = NSColor(red: 0.045, green: 0.048, blue: 0.065, alpha: 1.0)
         window.center()
         window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(rootView: view)
         window.level = .floating
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-        self.onboardingWindow = window
+        self.landingWindow = window
     }
 
     func toggleVisibility() {

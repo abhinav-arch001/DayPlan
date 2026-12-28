@@ -72,6 +72,54 @@ enum AIProviderType: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+enum BoardTheme: String, Codable, CaseIterable, Identifiable {
+    case transparent
+    case white
+    case black
+    case pink
+    case blue
+    case champagne
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .transparent: return "Transparent"
+        case .white: return "White"
+        case .black: return "Black"
+        case .pink: return "Pink"
+        case .blue: return "Blue"
+        case .champagne: return "Champagne"
+        }
+    }
+
+    var swatchColor: Color {
+        switch self {
+        case .transparent: return Color.white.opacity(0.22)
+        case .white: return Color(red: 0.96, green: 0.96, blue: 0.97)
+        case .black: return Color(red: 0.08, green: 0.09, blue: 0.12)
+        case .pink: return Color(red: 0.94, green: 0.56, blue: 0.72)
+        case .blue: return Color(red: 0.36, green: 0.62, blue: 0.96)
+        case .champagne: return Color(red: 0.85, green: 0.73, blue: 0.48)
+        }
+    }
+
+    var tintOverlay: Color {
+        switch self {
+        case .transparent: return Color.clear
+        case .white: return Color.white
+        case .black: return Color(red: 0.05, green: 0.055, blue: 0.08)
+        case .pink: return Color(red: 0.95, green: 0.50, blue: 0.68)
+        case .blue: return Color(red: 0.22, green: 0.50, blue: 0.92)
+        case .champagne: return Color(red: 0.85, green: 0.73, blue: 0.48)
+        }
+    }
+
+    var prefersDarkText: Bool {
+        self == .white
+    }
+}
+
 enum WidgetMode: String, Codable, CaseIterable {
     case desktopPinned
     case floating
@@ -101,7 +149,12 @@ enum WidgetMode: String, Codable, CaseIterable {
 @MainActor
 final class PlanStore: ObservableObject {
     @Published var roadmap: GoalRoadmap? {
-        didSet { saveRoadmap() }
+        didSet {
+            saveRoadmap()
+            if let roadmap {
+                onRoadmapChanged?(roadmap)
+            }
+        }
     }
 
     @Published var viewingDay: Int = 1
@@ -123,6 +176,18 @@ final class PlanStore: ObservableObject {
     @Published var hasCompletedOnboarding: Bool {
         didSet {
             UserDefaults.standard.set(hasCompletedOnboarding, forKey: Keys.hasCompletedOnboarding)
+        }
+    }
+
+    @Published var boardTheme: BoardTheme {
+        didSet {
+            UserDefaults.standard.set(boardTheme.rawValue, forKey: Keys.boardTheme)
+        }
+    }
+
+    @Published var boardOpacity: Double {
+        didSet {
+            UserDefaults.standard.set(boardOpacity, forKey: Keys.boardOpacity)
         }
     }
 
@@ -160,11 +225,14 @@ final class PlanStore: ObservableObject {
     }
 
     var onWindowConfigChanged: (() -> Void)?
+    var onRoadmapChanged: ((GoalRoadmap) -> Void)?
 
     private enum Keys {
         static let widgetMode = "DayPlan.widgetMode"
         static let isPositionLocked = "DayPlan.isPositionLocked"
         static let hasCompletedOnboarding = "DayPlan.hasCompletedOnboarding"
+        static let boardTheme = "DayPlan.boardTheme"
+        static let boardOpacity = "DayPlan.boardOpacity"
         static let providerType = "DayPlan.providerType"
         static let ollamaBaseURL = "DayPlan.ollamaBaseURL"
         static let ollamaModel = "DayPlan.ollamaModel"
@@ -185,6 +253,9 @@ final class PlanStore: ObservableObject {
         self.widgetMode = ud.string(forKey: Keys.widgetMode).flatMap(WidgetMode.init(rawValue:)) ?? .desktopPinned
         self.isPositionLocked = ud.bool(forKey: Keys.isPositionLocked)
         self.hasCompletedOnboarding = ud.bool(forKey: Keys.hasCompletedOnboarding)
+        self.boardTheme = ud.string(forKey: Keys.boardTheme).flatMap(BoardTheme.init(rawValue:)) ?? .transparent
+        let savedOpacity = ud.double(forKey: Keys.boardOpacity)
+        self.boardOpacity = savedOpacity > 0 ? savedOpacity : 0.72
 
         self.providerType = ud.string(forKey: Keys.providerType).flatMap(AIProviderType.init(rawValue:)) ?? .ollama
         self.ollamaBaseURL = ud.string(forKey: Keys.ollamaBaseURL) ?? "http://localhost:11434"
@@ -260,6 +331,27 @@ final class PlanStore: ObservableObject {
             current.days[dayIndex].tasks.removeAll { $0.id == task.id }
             roadmap = current
         }
+    }
+
+    func updateTaskTitle(_ task: PlanTask, title: String) {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              var current = roadmap,
+              let dayIndex = current.days.firstIndex(where: { $0.day == viewingDay }),
+              let taskIndex = current.days[dayIndex].tasks.firstIndex(where: { $0.id == task.id }) else {
+            return
+        }
+        current.days[dayIndex].tasks[taskIndex].title = trimmed
+        roadmap = current
+    }
+
+    func moveTask(from source: IndexSet, to destination: Int) {
+        guard var current = roadmap,
+              let dayIndex = current.days.firstIndex(where: { $0.day == viewingDay }) else {
+            return
+        }
+        current.days[dayIndex].tasks.move(fromOffsets: source, toOffset: destination)
+        roadmap = current
     }
 
     func goToToday() {

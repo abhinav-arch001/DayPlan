@@ -21,6 +21,12 @@ struct ContentView: View {
     var body: some View {
         ZStack {
             VisualEffectView(material: .hudWindow, blendingMode: .behindWindow)
+                .opacity(store.boardTheme == .transparent ? max(0.35, store.boardOpacity) : 1.0)
+
+            if store.boardTheme != .transparent {
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(store.boardTheme.tintOverlay.opacity(store.boardOpacity * 0.72))
+            }
 
             VStack(spacing: 0) {
                 headerView
@@ -36,12 +42,19 @@ struct ContentView: View {
                     emptyGoalState
                 }
             }
+            .foregroundStyle(store.boardTheme.prefersDarkText ? Color.black.opacity(0.88) : Color.primary)
             .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.18), lineWidth: 1)
+                    .strokeBorder(
+                        store.boardTheme.prefersDarkText
+                        ? Color.black.opacity(0.12)
+                        : Color.white.opacity(0.18),
+                        lineWidth: 1
+                    )
             )
         }
+        .preferredColorScheme(store.boardTheme.prefersDarkText ? .light : .dark)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .sheet(item: $uiState.activeSheet) { sheet in
             switch sheet {
